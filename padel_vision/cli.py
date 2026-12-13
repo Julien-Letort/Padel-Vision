@@ -99,7 +99,11 @@ def cmd_analyze(args: argparse.Namespace) -> None:
     calib = CourtCalibration.load(args.court)
     detector = YoloPersonDetector(args.model, confidence=args.conf, device=args.device, imgsz=args.imgsz)
     ball_detector = None
-    if args.ball_model:
+    if args.ball_model == "motion":
+        from .ball import MotionBallDetector
+
+        ball_detector = MotionBallDetector(ignore_regions=[tuple(r) for r in args.ignore_region or []])
+    elif args.ball_model:
         from .ball import YoloBallDetector
 
         ball_detector = YoloBallDetector(args.ball_model, device=args.device, imgsz=args.imgsz)
@@ -154,7 +158,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--end", type=float, default=None, help="Fin de l'analyse (s).")
     s.add_argument("--step", type=int, default=1, help="N'analyser qu'une image sur N.")
     s.add_argument("--no-video", action="store_true", help="Ne pas produire la vidéo annotée.")
-    s.add_argument("--ball-model", help="Modèle YOLO entraîné sur la balle (.pt). Sans lui, pas de suivi de balle.")
+    s.add_argument("--ball-model", help="Modèle YOLO entraîné sur la balle (.pt), ou « motion » pour le détecteur "
+                   "sans apprentissage (mouvement + couleur). Sans cette option, pas de suivi de balle.")
+    s.add_argument("--ignore-region", type=int, nargs=4, action="append", metavar=("X1", "Y1", "X2", "Y2"),
+                   help="Zone à ignorer pour la balle (score incrusté, logo...). Répétable.")
     s.add_argument("--reuse-detections", action="store_true",
                    help="Réutiliser les détections déjà calculées dans le dossier de sortie.")
     s.set_defaults(func=cmd_analyze)

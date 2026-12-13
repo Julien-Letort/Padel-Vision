@@ -1,0 +1,29 @@
+{
+  "name": "exemple_club",
+  "image_points": {
+    "net_left": [
+      398,
+      277
+    ],
+    "net_right": [
+      857,
+      279
+    ],
+    "back_a_center": [
+      630,
+      220
+    ],
+    "service_b_center": [
+      635,
+      461
+    ],
+    "service_b_right": [
+      1150,
+      453
+    ]
+  },
+  "image_size": [
+    1280,
+    592
+  ]
+}

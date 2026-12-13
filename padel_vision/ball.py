@@ -61,6 +61,79 @@ class YoloBallDetector:
         return out
 
 
+class MotionBallDetector:
+    """Détecteur de balle **sans apprentissage**, fondé sur le mouvement et la couleur.
+
+    Une petite tache qui a changé par rapport aux deux images précédentes (différence sur
+    trois images, ce qui évite les « fantômes ») et dont la couleur tire vers le jaune.
+    Moins fiable qu'un modèle entraîné, mais utilisable tout de suite sur n'importe quelle
+    vidéo : il sert de point de départ et à pré-annoter des images pour l'entraînement.
+
+    Il garde en mémoire les images précédentes : l'appeler dans l'ordre de la vidéo.
+    """
+
+    # Couleur d'une balle de padel (jaune fluo) en HSV OpenCV (teinte 0-180). Mesuré sur une vraie
+    # vidéo de club : teinte 26-33, saturation 150-190 ; la peau et le rouge sont sous 15.
+    BALL_HUE = (22, 45)
+    MIN_SATURATION = 120
+    MIN_VALUE = 110
+
+    def __init__(self, diff_threshold: int = 18, min_area: float = 2, max_area: float = 60, max_side: float = 12,
+                 ignore_regions: list[tuple[int, int, int, int]] | None = None, reference_width: int = 1280):
+        self.diff_threshold = diff_threshold
+        self.ignore_regions = ignore_regions or []  # rectangles (x1, y1, x2, y2) : incrustations, bordures...
+        self._ref = reference_width
+        self._sizes = (min_area, max_area, max_side)
+        self._prev: list[np.ndarray] = []
+
+    def detect(self, frame: np.ndarray) -> list[BallCandidate]:
+        import cv2
+
+        scale = frame.shape[1] / self._ref
+        min_area, max_area, max_side = (self._sizes[0] * scale ** 2, self._sizes[1] * scale ** 2,
+                                        self._sizes[2] * scale)
+        g = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (3, 3), 0).astype(np.int16)
+        prev, self._prev = self._prev, (self._prev + [g])[-2:]
+        if len(prev) < 2:
+            return []
+        moving = (np.abs(g - prev[1]) > self.diff_threshold) & (np.abs(g - prev[0]) > self.diff_threshold)
+        for x1, y1, x2, y2 in self.ignore_regions:
+            moving[max(y1, 0):y2, max(x1, 0):x2] = False
+        n, labels, stats, centers = cv2.connectedComponentsWithStats(moving.astype(np.uint8))
+        out = []
+        for k in range(1, n):
+            x, y, w, h, area = stats[k]
+            if not (min_area <= area <= max_area and w <= max_side and h <= max_side):
+                continue
+            # Couleur : on regarde la tache un peu élargie (le flou de bougé délave les bords).
+            x0, y0 = max(x - 1, 0), max(y - 1, 0)
+            patch = np.ascontiguousarray(frame[y0:y + h + 1, x0:x + w + 1])
+            hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(np.int32)
+            ball_colored = ((hsv[:, 0] >= self.BALL_HUE[0]) & (hsv[:, 0] <= self.BALL_HUE[1])
+                            & (hsv[:, 1] >= self.MIN_SATURATION) & (hsv[:, 2] >= self.MIN_VALUE))
+            color_ratio = ball_colored.mean()
+            if ball_colored.sum() < 2 or color_ratio < 0.15:
+                continue
+            fill = area / (w * h)  # une balle est compacte
+            conf = float(min(color_ratio * 2, 1.0) * min(fill * 1.4, 1.0))
+            out.append(BallCandidate(float(centers[k][0]), float(centers[k][1]), conf))
+        return out
+
+
+def exclude_candidates_in_boxes(candidates: list[BallCandidate], exclude: list[tuple], keep: list[tuple],
+                                pad: float = 0.1) -> list[BallCandidate]:
+    """Retire les candidats situés dans une boîte de `exclude` (ex. spectateurs), sauf s'ils sont
+    aussi dans une boîte de `keep` (ex. joueurs : la balle passe souvent près d'eux)."""
+    def inside(c, boxes):
+        for x1, y1, x2, y2 in boxes:
+            px, py = (x2 - x1) * pad, (y2 - y1) * pad
+            if x1 - px <= c.x <= x2 + px and y1 - py <= c.y <= y2 + py:
+                return True
+        return False
+
+    return [c for c in candidates if inside(c, keep) or not inside(c, exclude)]
+
+
 @dataclass
 class BallTrackerConfig:
     # Distances exprimées en fraction de la diagonale de l'image, pour ne pas dépendre de la résolution.
@@ -72,6 +145,9 @@ class BallTrackerConfig:
     max_missed_frames: int = 3  # images sans détection avant de clore un morceau
     min_tracklet_len: int = 3  # morceaux plus courts ignorés (souvent du bruit)
     max_overlap: int = 3  # chevauchement toléré entre deux morceaux successifs (en images)
+    # Vitesse médiane minimale d'un morceau (fraction de la diagonale par image analysée) :
+    # écarte les « trajectoires » lentes formées par un spectateur qui remue (~3 px/image en 720p).
+    min_tracklet_speed: float = 0.002
     max_interp_gap_s: float = 0.3  # trous comblés par interpolation
     max_interp_jump: float = 0.15  # ... si le saut n'est pas aberrant
 
@@ -172,7 +248,13 @@ class BallTracker:
             for c, cand in enumerate(cands):
                 if c not in matched_cands:
                     active.append(_Tracklet([i], [(cand.x, cand.y)], [cand.confidence]))
-        return [t for t in done + active if len(t.samples) >= self.cfg.min_tracklet_len]
+        return [t for t in done + active
+                if len(t.samples) >= self.cfg.min_tracklet_len and self._median_speed(t) >= self.cfg.min_tracklet_speed]
+
+    def _median_speed(self, t: _Tracklet) -> float:
+        p = np.asarray(t.points)
+        steps = np.linalg.norm(np.diff(p, axis=0), axis=1) / np.maximum(np.diff(t.samples), 1)
+        return float(np.median(steps)) / self.diag if steps.size else 0.0
 
     # --- 3. sélection et interpolation -------------------------------------
     @staticmethod

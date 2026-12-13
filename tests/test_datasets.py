@@ -73,3 +73,20 @@ def test_evaluate_ball_detector(tmp_path):
     assert res.loc[0.1, "rappel"] == 1.0 and res.loc[0.1, "precision"] == 0.5
     assert res.loc[0.1, "fausses_alertes_sans_balle"] == 1
     assert res.loc[0.5, "precision"] == 1.0 and res.loc[0.5, "fausses_alertes_sans_balle"] == 0
+
+
+def test_export_pseudo_labels(tmp_path):
+    from padel_vision.datasets import export_pseudo_labels
+
+    video = tmp_path / "v.mp4"
+    w = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 30, (320, 240))
+    for _ in range(60):
+        w.write(np.zeros((240, 320, 3), np.uint8))
+    w.release()
+    ball = pd.DataFrame({"frame": range(0, 30), "t": 0.0, "x": 160.0, "y": 120.0, "confidence": 0.5,
+                         "source": ["detection"] * 29 + ["interpolation"]})
+    counts = export_pseudo_labels(video, ball, tmp_path / "pl", prefix="v", every=3, negatives_every=10)
+    # 29 détections -> 10 exportées ; 31 images sans balle détectée -> 4 négatives
+    assert counts == {"images": 14, "balles": 10, "sans_balle": 4}
+    lbl = (tmp_path / "pl" / "labels" / "v_0000000.txt").read_text().split()
+    assert np.allclose([float(v) for v in lbl[1:3]], [0.5, 0.5])

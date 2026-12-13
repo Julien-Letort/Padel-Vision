@@ -105,7 +105,7 @@ def write_synthetic_video(path: str, seconds: float = 3.0, fps: float = 30.0) ->
             x1, y1, x2, y2 = map(int, bbox_for(calib, xy))
             cv2.rectangle(frame, (x1, y1), (x2, y2), (200, 200, 200), -1)
         bx, by = ball_px(i / fps)
-        cv2.circle(frame, (int(bx), int(by)), 5, (60, 230, 230), -1)
+        cv2.circle(frame, (int(bx), int(by)), 3, (60, 230, 230), -1)  # ~6 px, comme une vraie balle en 720p
         writer.write(frame)
     writer.release()
 

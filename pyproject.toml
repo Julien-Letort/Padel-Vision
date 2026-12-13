@@ -16,7 +16,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Détection des joueurs (installe PyTorch).
-detect = ["ultralytics>=8.3"]
+detect = ["ultralytics>=8.3", "lap>=0.5.12"]
 dev = ["pytest"]
 
 [project.scripts]

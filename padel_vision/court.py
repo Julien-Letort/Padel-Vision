@@ -31,6 +31,7 @@ CENTER_X = COURT_WIDTH / 2
 # au sol, à l'aplomb des poteaux du filet.
 KEYPOINTS: dict[str, tuple[float, float]] = {
     "corner_a_left": (0.0, 0.0),
+    "back_a_center": (CENTER_X, 0.0),  # pied de la vitre du fond A, dans l'axe de la ligne centrale
     "corner_a_right": (COURT_WIDTH, 0.0),
     "service_a_left": (0.0, SERVICE_LINE_A_Y),
     "service_a_center": (CENTER_X, SERVICE_LINE_A_Y),
@@ -41,6 +42,7 @@ KEYPOINTS: dict[str, tuple[float, float]] = {
     "service_b_center": (CENTER_X, SERVICE_LINE_B_Y),
     "service_b_right": (COURT_WIDTH, SERVICE_LINE_B_Y),
     "corner_b_left": (0.0, COURT_LENGTH),
+    "back_b_center": (CENTER_X, COURT_LENGTH),
     "corner_b_right": (COURT_WIDTH, COURT_LENGTH),
 }
 

@@ -234,3 +234,43 @@ def evaluate_ball_detector(detector, dataset_dir: str | Path, split: str = "val"
             "fausses_alertes_sans_balle": int((pred & ~df["has_ball"]).sum()),
         })
     return pd.DataFrame(rows).set_index("seuil")
+
+
+def export_pseudo_labels(video: str | Path, ball: pd.DataFrame, dst: str | Path, prefix: str, every: int = 3,
+                         box_px: float = 10.0, negatives_every: int = 30, only_detected: bool = True) -> dict:
+    """Pré-annotation : écrit images + étiquettes YOLO à partir d'une trajectoire de balle (ball.csv).
+
+    Ces étiquettes sont **à vérifier** (par ex. en important le dossier dans Roboflow) avant de servir
+    à l'entraînement : le détecteur sans apprentissage se trompe parfois. Les images sans balle
+    localisée sont exportées comme exemples négatifs (une sur `negatives_every`).
+    Structure produite : dst/images/*.jpg, dst/labels/*.txt (format YOLO, classe 0 = balle).
+    """
+    dst = Path(dst)
+    (dst / "images").mkdir(parents=True, exist_ok=True)
+    (dst / "labels").mkdir(parents=True, exist_ok=True)
+    b = ball[ball["source"] == "detection"] if only_detected else ball
+    positions = {int(r.frame): (float(r.x), float(r.y)) for r in b.itertuples()}
+    from .video import iter_frames
+
+    counts = {"images": 0, "balles": 0, "sans_balle": 0}
+    n_pos = n_neg = 0
+    for idx, _, frame in iter_frames(video):
+        h, w = frame.shape[:2]
+        if idx in positions:
+            n_pos += 1
+            if (n_pos - 1) % every:
+                continue
+            x, y = positions[idx]
+            label = f"0 {x / w:.6f} {y / h:.6f} {box_px / w:.6f} {box_px / h:.6f}\n"
+            counts["balles"] += 1
+        else:
+            n_neg += 1
+            if (n_neg - 1) % negatives_every:
+                continue
+            label = ""
+            counts["sans_balle"] += 1
+        name = f"{prefix}_{idx:07d}"
+        cv2.imwrite(str(dst / "images" / f"{name}.jpg"), frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        (dst / "labels" / f"{name}.txt").write_text(label)
+        counts["images"] += 1
+    return counts

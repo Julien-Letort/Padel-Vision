@@ -72,3 +72,16 @@ def test_cache_with_other_settings_is_refused(tmp_path):
     analyze_video(video, true_calibration(), FakeDetector(FPS), tmp_path / "o", render_video=False)
     with pytest.raises(ValueError):
         analyze_video(video, true_calibration(), None, tmp_path / "o", step=2, reuse_detections=True)
+
+
+def test_ball_added_to_existing_cache_without_redetecting_players(tmp_path):
+    from synthetic import FakeBallDetector
+
+    video = tmp_path / "match.mp4"
+    write_synthetic_video(str(video), seconds=2.0, fps=FPS)
+    out = tmp_path / "o"
+    r1 = analyze_video(video, true_calibration(), FakeDetector(FPS), out, render_video=False)
+    assert "balle" not in r1.stats
+    r2 = analyze_video(video, true_calibration(), None, out, ball_detector=FakeBallDetector(FPS),
+                       reuse_detections=True, render_video=False)
+    assert r2.stats["joueurs"] == r1.stats["joueurs"] and r2.stats["balle"]["localisee_pct"] > 80

@@ -9,13 +9,18 @@ from scipy.signal import savgol_filter
 from .court import COURT_LENGTH, COURT_WIDTH, NET_Y, SERVICE_LINE_FROM_NET
 
 # Zones de jeu, définies par la distance au filet.
-NET_ZONE_MAX_M = 3.5  # zone de volée
+NET_ZONE_MAX_M = 4.5  # zone de volée (position habituelle au filet : 2 à 4,5 m)
 ZONES = ("filet", "transition", "fond")
 
 MAX_GAP_S = 1.0  # au-delà, on ne compte pas la distance (joueur perdu de vue)
 MAX_PLAUSIBLE_SPEED_MPS = 10.0  # au-delà, saut de suivi : ignoré
 JUMP_TOLERANCE_M = 1.0  # marge pour le bruit de détection avant de conclure à un saut de suivi
-SMOOTHING_S = 0.8  # compromis bruit / réactivité, à réajuster sur de vraies vidéos
+SMOOTHING_S = 0.8  # compromis bruit / réactivité
+# Distance : un déplacement n'est compté que lorsqu'il dépasse ce que le bruit de détection peut
+# expliquer à cet endroit du terrain (voir `deadband_distance`).
+MIN_MOVE_M = 0.25
+NOISE_PX = 3.0  # tremblement typique du bas de la boîte de détection, en pixels
+SPEED_WINDOW_S = 0.5  # vitesses mesurées sur 0,5 s, pas d'image à image
 
 
 def zone_of(y: np.ndarray) -> np.ndarray:
@@ -59,8 +64,42 @@ def smooth_track(df: pd.DataFrame, fps: float) -> pd.DataFrame:
     return df
 
 
+def deadband_distance(xy: np.ndarray, segment: np.ndarray, threshold: np.ndarray) -> float:
+    """Distance parcourue en ne comptant un déplacement que lorsqu'il dépasse `threshold` (par point).
+
+    Additionner les petits pas d'une trajectoire bruitée surestime fortement la distance (le bruit
+    s'ajoute à chaque image). Ici on garde un point d'ancrage et on ne l'avance que lorsque le joueur
+    s'en est éloigné de plus que le bruit possible : le tremblement d'un joueur immobile ne compte pas.
+    """
+    total = 0.0
+    anchor = None
+    for i in range(len(xy)):
+        if anchor is None or segment[i] != segment[anchor]:
+            anchor = i
+            continue
+        d = float(np.linalg.norm(xy[i] - xy[anchor]))
+        if d > threshold[i]:
+            total += d
+            anchor = i
+    return total
+
+
+def window_speeds(t: np.ndarray, xy: np.ndarray, segment: np.ndarray, window_s: float) -> np.ndarray:
+    """Vitesses (m/s) mesurées entre chaque point et le premier point situé `window_s` plus loin."""
+    j = np.searchsorted(t, t + window_s)
+    ok = (j < len(t))
+    i = np.flatnonzero(ok)
+    j = j[ok]
+    same = segment[i] == segment[j]
+    i, j = i[same], j[same]
+    dt = t[j] - t[i]
+    keep = dt > 0
+    return np.linalg.norm(xy[j[keep]] - xy[i[keep]], axis=1) / dt[keep]
+
+
 def player_stats(df: pd.DataFrame, fps: float, frames_analyzed: int) -> dict:
-    """Statistiques pour un joueur. `df` : colonnes t, x, y (une ligne par image où il est vu).
+    """Statistiques pour un joueur. `df` : colonnes t, x, y (une ligne par image où il est vu) et,
+    si disponible, `precision_m` (mètres par pixel à la position du joueur, voir pipeline).
 
     `frames_analyzed` : nombre d'images analysées, pour le pourcentage de présence.
     """
@@ -69,14 +108,16 @@ def player_stats(df: pd.DataFrame, fps: float, frames_analyzed: int) -> dict:
     df = smooth_track(df, fps)
     t = df["t"].to_numpy()
     xy = df[["x_s", "y_s"]].to_numpy()
+    segment = df["segment"].to_numpy()
     dt = np.diff(t)
-    step = np.linalg.norm(np.diff(xy, axis=0), axis=1)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        speed = np.where(dt > 0, step / dt, 0.0)
-    same_segment = np.diff(df["segment"].to_numpy()) == 0
-    valid = same_segment & (dt > 0) & (speed <= MAX_PLAUSIBLE_SPEED_MPS)
-    distance = float(step[valid].sum())
-    moving_speeds = speed[valid]
+    same_segment = np.diff(segment) == 0
+    valid = same_segment & (dt > 0)
+
+    precision = df["precision_m"].to_numpy(float) if "precision_m" in df else np.zeros(len(df))
+    threshold = np.maximum(MIN_MOVE_M, NOISE_PX * precision)
+    distance = deadband_distance(xy, segment, threshold)
+    speeds = window_speeds(t, xy, segment, SPEED_WINDOW_S)
+    speeds = speeds[speeds <= MAX_PLAUSIBLE_SPEED_MPS]
 
     # Temps passé par zone, pondéré par la durée de chaque échantillon.
     weights = np.append(np.where(valid, dt, 0.0), 0.0)
@@ -88,9 +129,10 @@ def player_stats(df: pd.DataFrame, fps: float, frames_analyzed: int) -> dict:
 
     return {
         "distance_m": round(distance, 1),
-        "vitesse_moyenne_kmh": round(float(moving_speeds.mean() * 3.6), 1) if moving_speeds.size else 0.0,
+        "vitesse_moyenne_kmh": round(distance / tracked_time * 3.6, 1) if tracked_time > 0 else 0.0,
         # 98e centile plutôt que le maximum brut, trop sensible aux erreurs de détection.
-        "vitesse_max_kmh": round(float(np.percentile(moving_speeds, 98) * 3.6), 1) if moving_speeds.size else 0.0,
+        "vitesse_max_kmh": round(float(np.percentile(speeds, 98) * 3.6), 1) if speeds.size else 0.0,
+        "precision_position_m": round(float(np.median(precision)), 3),
         "temps_par_zone_pct": {k: round(v, 1) for k, v in zone_pct.items()},
         "position_moyenne_m": [round(float(xy[:, 0].mean()), 2), round(float(xy[:, 1].mean()), 2)],
         "vu_pourcentage": round(float(100 * min(len(df) / max(frames_analyzed, 1), 1.0)), 1),

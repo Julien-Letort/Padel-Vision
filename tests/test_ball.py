@@ -82,3 +82,42 @@ def test_single_static_candidate_is_dropped():
     cands = [[BallCandidate(50.0, 50.0, 0.9)] for _ in range(60)]
     ball = BallTracker((IMG_W, IMG_H)).track(cands, list(range(60)), [i / FPS for i in range(60)], FPS)
     assert ball.empty
+
+
+def test_motion_detector_finds_the_synthetic_ball(tmp_path):
+    from padel_vision.ball import MotionBallDetector
+    from padel_vision.video import iter_frames
+    from synthetic import write_synthetic_video
+
+    video = tmp_path / "v.mp4"
+    write_synthetic_video(str(video), seconds=3.0, fps=FPS)
+    det = MotionBallDetector()
+    hits = total = 0
+    for idx, t, frame in iter_frames(video):
+        cands = det.detect(frame)
+        if idx < 2:
+            assert cands == []  # pas encore deux images précédentes
+            continue
+        total += 1
+        bx, by = ball_px(idx / FPS)
+        hits += any(np.hypot(c.x - bx, c.y - by) < 6 for c in cands)
+    # La différence sur trois images rate la balle quand elle bouge peu ou passe devant un joueur :
+    # ~70 % de détections ici, le suivi comble le reste.
+    assert hits / total > 0.65
+
+
+def test_exclude_candidates_in_spectator_boxes():
+    from padel_vision.ball import exclude_candidates_in_boxes
+
+    cands = [BallCandidate(10, 10, 0.5), BallCandidate(105, 105, 0.5), BallCandidate(300, 300, 0.5)]
+    spectators = [(0, 0, 50, 50), (100, 100, 150, 150)]
+    players = [(90, 90, 120, 120)]  # chevauche un spectateur : la balle près du joueur est gardée
+    kept = exclude_candidates_in_boxes(cands, spectators, players)
+    assert [(c.x, c.y) for c in kept] == [(105, 105), (300, 300)]
+
+
+def test_slow_tracklets_are_ignored():
+    # Une tache qui avance de 1 px par image (spectateur qui remue) n'est pas une balle.
+    cands = [[BallCandidate(100.0 + i, 100.0, 0.9)] for i in range(40)]
+    ball = BallTracker((IMG_W, IMG_H)).track(cands, list(range(40)), [i / FPS for i in range(40)], FPS)
+    assert ball.empty

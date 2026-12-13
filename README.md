@@ -5,7 +5,7 @@ installées dans les clubs (en hauteur, derrière la vitre du fond).
 
 > Statut : **prototype v0.2**. Suivi des 4 joueurs, statistiques de déplacement et suivi de la
 > balle (avec un modèle à entraîner dans Colab). Frappes, rebonds et interface web : étapes suivantes.
-> Validé pour l'instant sur des vidéos **simulées** uniquement.
+> Testé sur des vidéos simulées et sur **une vraie vidéo de club** (18 s) : voir « Validation sur vidéo réelle ».
 
 ## Ce que fait la v0.1
 
@@ -89,6 +89,31 @@ padel-vision analyze match.mp4 --court courts/club_court1.json --out output --en
 Options utiles de `analyze` : `--step 2` (une image sur deux, deux fois plus rapide), `--device 0` (GPU),
 `--start/--end` (portion de la vidéo en secondes), `--no-video` (statistiques seules).
 
+## Validation sur vidéo réelle
+
+Vidéo d'exemple : enregistrement d'écran d'une caméra de club, basse et derrière la vitre du fond,
+1280×592, cadence irrégulière (16 à 52 ms entre images). Calibration : `courts/exemple_club.json`.
+
+| Élément | Résultat | Commentaire |
+|---|---|---|
+| Calibration | erreur 5 cm ; ligne de service retrouvée à 16,98 m (attendu 16,95), ligne centrale à 5,02 m | 5 points : pieds des poteaux, ligne de service proche, pied de la vitre du fond |
+| 4 joueurs | identités correctes tout au long de la vidéo (vérifié à l'œil) ; équipe proche vue 100 %, fond 89–96 % | aucun spectateur n'a pris la place d'un joueur |
+| Précision de position | 2–4 cm près de la caméra, **~25 cm au fond** | le fond est très écrasé avec une caméra basse |
+| Balle (détecteur sans apprentissage) | **insuffisant** : ~30 % de vraies balles parmi les positions retenues, presque toujours balle en main | raquettes jaunes, balle en vol réduite à une traînée floue de quelques pixels |
+
+Conséquences intégrées au code :
+- horodatage réel des images (les vidéos de téléphone ou d'écran ont une cadence irrégulière) ;
+- distance comptée au-delà du bruit de position local (sinon le tremblement des joueurs du fond
+  doublait leur distance) et vitesses mesurées sur 0,5 s ;
+- balle : les candidats dans la silhouette d'un spectateur et les « trajectoires » trop lentes sont écartés.
+
+Pour la balle, un **modèle entraîné est indispensable** sur ce type d'images (de préférence utilisant
+plusieurs images consécutives, type TrackNet). 18 s de vidéo ne suffisent pas pour l'entraîner :
+cette vidéo sert de jeu de **validation**, l'entraînement demande plusieurs matchs annotés.
+
+Recommandations pour les captations : caméra **plus haute** (le fond serait moins écrasé), résolution
+**1080p ou plus**, **sans incrustations** (score, logo), à 50–60 images/s si possible.
+
 ## Tests
 
 ```bash
@@ -96,8 +121,11 @@ pip install -e ".[dev]"
 pytest
 ```
 
-Les tests n'ont pas besoin de PyTorch : ils utilisent une caméra et des joueurs simulés
-(`tests/synthetic.py`), avec des spectateurs hors du terrain et des joueurs momentanément cachés.
+Les tests n'ont pas besoin de PyTorch :
+- `tests/synthetic.py` simule une caméra, des joueurs, une balle, des spectateurs et des occultations ;
+- `tests/test_exemple_club.py` rejoue les détections YOLO de la vraie vidéo d'exemple
+  (`tests/data/exemple_club_detections.json.gz`, boîtes seules : la vidéo n'est pas dans le dépôt)
+  et vérifie les identités des 4 joueurs à des instants contrôlés à l'œil.
 
 ## Limites connues
 
@@ -108,6 +136,10 @@ Les tests n'ont pas besoin de PyTorch : ils utilisent une caméra et des joueurs
 - **Joueurs proches qui se cachent** : la place du joueur caché reste vide pendant l'occultation, puis reprend.
 - **Balle cachée pendant un rebond ou une frappe** : l'interpolation linéaire « coupe » le changement
   de direction. Sans conséquence pour l'affichage ; à traiter avec la détection des événements.
+- **Côté éloigné** avec une caméra basse : ~25 cm par pixel, et des spectateurs derrière la vitre du fond
+  à quelques dizaines de cm des joueurs. Le suivi tient grâce à la continuité des trajectoires.
+- **Joueur proche qui recule contre la vitre** : ses pieds sortent du cadre (les 1,5 derniers mètres ne
+  sont pas visibles sur la vidéo d'exemple) ; sa position est alors sous-estimée.
 - **Pas encore de modèle de balle entraîné** : la qualité réelle dépendra des données (idéalement des
   images prises par les caméras des clubs visés).
 - Le lissage (`SMOOTHING_S` dans `stats.py`) et les seuils sont réglés sur des données simulées ;

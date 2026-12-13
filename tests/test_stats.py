@@ -35,7 +35,7 @@ def test_subsampled_track_gives_same_distance():
 
 
 def test_zones():
-    assert zone_of(np.array([10.0, 6.0, 4.0, 1.0, 19.0])).tolist() == ["filet", "transition", "transition", "fond", "fond"]
+    assert zone_of(np.array([10.0, 5.0, 4.0, 1.0, 19.0])).tolist() == ["filet", "transition", "transition", "fond", "fond"]
 
 
 def test_heatmap_and_match_stats():

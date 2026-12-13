@@ -45,25 +45,29 @@ def iter_frames(
 ) -> Iterator[tuple[int, float, np.ndarray]]:
     """Renvoie (indice d'image, temps en secondes, image BGR).
 
-    `step` permet de n'analyser qu'une image sur N (pour aller plus vite).
+    Le temps est l'horodatage réel de l'image dans le fichier : les enregistrements d'écran
+    et beaucoup de vidéos de téléphone ont une cadence irrégulière, et calculer t = indice / fps
+    fausserait les vitesses. `step` permet de n'analyser qu'une image sur N.
     """
     info = probe(path)
     cap = cv2.VideoCapture(str(path))
     try:
-        idx = 0
-        if start_s > 0:
-            idx = int(round(start_s * info.fps))
-            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
-        while True:
-            ok, frame = cap.read()
-            if not ok:
-                break
-            t = idx / info.fps
+        # Lecture séquentielle depuis le début : la recherche directe (par image ou par temps)
+        # décale la numérotation quand la cadence est irrégulière. `grab` avance sans décoder
+        # complètement l'image, ce qui rend les images sautées peu coûteuses.
+        idx = -1
+        while cap.grab():
+            idx += 1
+            ms = cap.get(cv2.CAP_PROP_POS_MSEC)
+            t = ms / 1000.0 if (ms > 0 or idx == 0) else idx / info.fps  # repli si horodatage absent
             if end_s is not None and t > end_s:
                 break
-            if (idx % step) == 0:
-                yield idx, t, frame
-            idx += 1
+            if t < start_s - 1e-6 or (idx % step) != 0:
+                continue
+            ok, frame = cap.retrieve()
+            if not ok:
+                break
+            yield idx, t, frame
     finally:
         cap.release()
 
