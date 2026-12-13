@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+output*/
+*.pt
+*.mp4
+*.avi
+*.mov
+frame.png
+calibration_check.png
