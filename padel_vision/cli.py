@@ -98,15 +98,23 @@ def cmd_analyze(args: argparse.Namespace) -> None:
 
     calib = CourtCalibration.load(args.court)
     detector = YoloPersonDetector(args.model, confidence=args.conf, device=args.device, imgsz=args.imgsz)
+    ball_detector = None
+    if args.ball_model:
+        from .ball import YoloBallDetector
+
+        ball_detector = YoloBallDetector(args.ball_model, device=args.device, imgsz=args.imgsz)
 
     def progress(done: int, total: int) -> None:
         if done % 50 == 0 or done == total:
             print(f"\r  {done}/{total} images ({100 * done / total:.0f} %)", end="", flush=True)
 
-    result = analyze_video(args.video, calib, detector, args.out, start_s=args.start, end_s=args.end,
-                           step=args.step, render_video=not args.no_video, progress=progress)
+    result = analyze_video(args.video, calib, detector, args.out, ball_detector=ball_detector, start_s=args.start,
+                           end_s=args.end, step=args.step, render_video=not args.no_video,
+                           reuse_detections=args.reuse_detections, progress=progress)
     print()
     print(json.dumps(result.stats["joueurs"], indent=2, ensure_ascii=False))
+    if "balle" in result.stats:
+        print("Balle :", json.dumps(result.stats["balle"], ensure_ascii=False))
     print(f"Résultats dans : {result.output_dir}")
 
 
@@ -146,6 +154,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--end", type=float, default=None, help="Fin de l'analyse (s).")
     s.add_argument("--step", type=int, default=1, help="N'analyser qu'une image sur N.")
     s.add_argument("--no-video", action="store_true", help="Ne pas produire la vidéo annotée.")
+    s.add_argument("--ball-model", help="Modèle YOLO entraîné sur la balle (.pt). Sans lui, pas de suivi de balle.")
+    s.add_argument("--reuse-detections", action="store_true",
+                   help="Réutiliser les détections déjà calculées dans le dossier de sortie.")
     s.set_defaults(func=cmd_analyze)
     return p
 

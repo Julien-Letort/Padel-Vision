@@ -44,6 +44,23 @@ def draw_players(frame: np.ndarray, players: list[TrackedPlayer]) -> np.ndarray:
     return frame
 
 
+BALL_COLOR = (0, 255, 255)  # jaune
+
+
+def draw_ball(frame: np.ndarray, ball: tuple[float, float, str] | None, trail=None) -> np.ndarray:
+    """Balle (x, y, source) et sa traînée récente. Cercle plein = détectée, vide = interpolée."""
+    if trail:
+        pts = [p for p in trail if p is not None]
+        for a, b in zip(pts, pts[1:]):
+            cv2.line(frame, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])), BALL_COLOR, 2, cv2.LINE_AA)
+    if ball is not None:
+        x, y, source = ball
+        thickness = -1 if source == "detection" else 2
+        cv2.circle(frame, (int(x), int(y)), 7, BALL_COLOR, thickness, cv2.LINE_AA)
+        cv2.circle(frame, (int(x), int(y)), 8, (0, 0, 0), 1, cv2.LINE_AA)
+    return frame
+
+
 class MiniCourt:
     """Terrain vu de dessus, dessiné à l'échelle dans un coin de la vidéo."""
 

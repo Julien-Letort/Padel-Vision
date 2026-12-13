@@ -104,5 +104,60 @@ def write_synthetic_video(path: str, seconds: float = 3.0, fps: float = 30.0) ->
         for xy in player_positions(i / fps).values():
             x1, y1, x2, y2 = map(int, bbox_for(calib, xy))
             cv2.rectangle(frame, (x1, y1), (x2, y2), (200, 200, 200), -1)
+        bx, by = ball_px(i / fps)
+        cv2.circle(frame, (int(bx), int(by)), 5, (60, 230, 230), -1)
         writer.write(frame)
     writer.release()
+
+
+# --- balle simulée -----------------------------------------------------------
+STATIC_FALSE_BALL_PX = (100.0, 100.0)  # ex. un projecteur détecté à tort comme une balle
+
+
+def ball_court_xyz(t: float) -> tuple[float, float, float]:
+    """Balle qui fait des allers-retours entre les deux fonds, avec des rebonds."""
+    period = 2.0
+    phase = (t % (2 * period)) / period
+    y = 3.0 + 14.0 * (phase if phase <= 1 else 2 - phase)
+    x = 5.0 + 3.0 * np.sin(0.9 * t)
+    z = 0.2 + 2.5 * abs(np.sin(np.pi * t / 1.0))
+    return x, y, z
+
+
+def ball_px(t: float) -> tuple[float, float]:
+    """Projection approximative : point au sol, remonté de z mètres à l'échelle locale."""
+    calib = true_calibration()
+    x, y, z = ball_court_xyz(t)
+    a, b = calib.court_to_image([(x, y), (x + 1.0, y)])
+    m_px = float(np.linalg.norm(b - a))
+    return float(a[0]), float(a[1] - z * m_px)
+
+
+class FakeBallDetector:
+    """Rate la balle 20 % du temps, voit un faux positif fixe et des faux positifs aléatoires."""
+
+    def __init__(self, fps: float, seed: int = 0, miss_rate: float = 0.2, random_fp_rate: float = 0.1,
+                 blackout: tuple[float, float] | None = None):
+        self.fps = fps
+        self.frame = 0
+        self.rng = np.random.default_rng(seed)
+        self.miss_rate = miss_rate
+        self.random_fp_rate = random_fp_rate
+        self.blackout = blackout  # intervalle (s) où la balle n'est jamais vue
+
+    def detect(self, frame):
+        from padel_vision.ball import BallCandidate
+
+        t = self.frame / self.fps
+        self.frame += 1
+        out = []
+        hidden = self.blackout and self.blackout[0] <= t < self.blackout[1]
+        if not hidden and self.rng.random() > self.miss_rate:
+            x, y = ball_px(t)
+            out.append(BallCandidate(x + self.rng.normal(0, 1.5), y + self.rng.normal(0, 1.5),
+                                     float(self.rng.uniform(0.3, 0.9))))
+        if self.rng.random() < 0.9:
+            out.append(BallCandidate(*STATIC_FALSE_BALL_PX, 0.35))
+        if self.rng.random() < self.random_fp_rate:
+            out.append(BallCandidate(float(self.rng.uniform(0, IMG_W)), float(self.rng.uniform(0, IMG_H)), 0.25))
+        return out

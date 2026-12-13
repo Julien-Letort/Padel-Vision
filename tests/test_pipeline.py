@@ -45,3 +45,30 @@ def test_step_and_time_window(tmp_path):
     # 21 échantillons (1,0 s à 3,0 s) couvrant chacun 0,1 s.
     assert result.stats["duree_s"] == 2.1
     assert not (tmp_path / "o" / "annotated.mp4").exists()
+
+
+def test_ball_tracking_and_detection_cache(tmp_path):
+    from synthetic import FakeBallDetector
+
+    video = tmp_path / "match.mp4"
+    write_synthetic_video(str(video), seconds=4.0, fps=FPS)
+    out = tmp_path / "out"
+    r1 = analyze_video(video, true_calibration(), FakeDetector(FPS), out, ball_detector=FakeBallDetector(FPS))
+    assert r1.stats["balle"]["localisee_pct"] > 90
+    assert (out / "ball.csv").exists() and (out / "detections.json.gz").exists()
+
+    # Relance sans détecteur : les détections sont relues depuis le cache, résultat identique.
+    r2 = analyze_video(video, true_calibration(), None, out, ball_detector=None, reuse_detections=True,
+                       render_video=False)
+    assert r2.stats["joueurs"] == r1.stats["joueurs"]
+    assert r2.stats["balle"] == r1.stats["balle"]
+
+
+def test_cache_with_other_settings_is_refused(tmp_path):
+    import pytest
+
+    video = tmp_path / "match.mp4"
+    write_synthetic_video(str(video), seconds=2.0, fps=FPS)
+    analyze_video(video, true_calibration(), FakeDetector(FPS), tmp_path / "o", render_video=False)
+    with pytest.raises(ValueError):
+        analyze_video(video, true_calibration(), None, tmp_path / "o", step=2, reuse_detections=True)
